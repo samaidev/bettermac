@@ -46,9 +46,10 @@ bash /tmp/bettermac.sh optimize --yes --extra com.example.someagent
 
 | Command | What it does |
 |---|---|
-| `diagnose` | Read-only report: load, swap, RAM pressure, top CPU/RAM processes, known-leak suspects. Safe on any Mac. |
-| `optimize` | Disable useless **per-user** LaunchAgents (list below) + optional UI tweaks. Records every change. |
-| `restore` | Re-enable **only what bettermac disabled** (from its state file) and undo UI tweaks. |
+| `diagnose` | Read-only report: load, swap, RAM pressure, top CPU/RAM processes, third-party agent candidates. Safe on any Mac. |
+| `optimize` | Disable useless **per-user** LaunchAgents (list below) + optional UI tweaks. Records every change. No sudo. |
+| `deep` | Opt-in aggressive extras: more agents (finance/news/game controller/updater nags), deeper UI cuts, **Spotlight indexing OFF**, macOS auto-update staging OFF (security data updates stay on), Power Nap OFF. System parts use ONE admin prompt. |
+| `restore` | Re-enable **only what bettermac disabled** (from its state files) and undo UI/deep tweaks. |
 | `status` | Show what is currently disabled by bettermac and whether services stayed stopped. |
 
 ### Flags
@@ -89,6 +90,22 @@ All in **your user domain only** (`launchctl disable gui/$UID/...` + `bootout`).
 - "Click wallpaper to show desktop" OFF (it keeps a capture pipeline warm)
 - Dock autohide delay 0
 
+## Deep profile (opt-in, `deep` command)
+
+For machines where every bit of background I/O matters. Includes everything above plus:
+
+| Change | What you lose |
+|---|---|
+| Extra agents off: `financed`, `newsd`, game-controller agents, accessory updater (`fudHelperAgent`), update notification manager, beta enrollment, `peopled`, media sharing | Stocks/News widgets, game controller config UI, accessory firmware auto-updates, update nags |
+| Deeper UI cuts: Finder animations/icon previews off, instant window resize, scale (not genie) minimize, no recent apps in Dock, no app-relaunch on login | Fancy animations, icon thumbnails, "reopen windows on login" convenience |
+| **Spotlight file indexing OFF** (`mdutil -i off` + `.metadata_never_index`) | **Spotlight stops finding files** (app launch still works). Biggest disk-I/O win on old Macs. Re-enable: `sudo mdutil -i on /` |
+| macOS auto-check/download/install staging OFF; **XProtect/security data updates stay ON** | You must check for macOS updates manually |
+| Power Nap OFF | No background mail/iCloud fetch while asleep |
+
+System-level parts run through a single macOS admin authorization prompt. Everything is recorded and `restore` undoes it (including re-enabling indexing).
+
+Community references that informed this profile: [SequoiaCleanTool](https://github.com/ad1107/SequoiaCleanTool) (profile-based Intel/OCLP debloat), MacPaw/Cindori WindowServer guides (transparency, desktop clutter, displays).
+
 ## Reversing
 
 ```bash
@@ -117,6 +134,13 @@ Exit codes: `0` success/aborted-by-user, `1` not macOS, `2` bad arguments.
 ## Beyond services: the hard truth about 8 GB
 
 Disabling daemons removes constant background pressure, but if you simultaneously run Chrome + a remote-desktop client + Gradle/Kotlin compile daemons (2 GB heaps each) + PyInstaller builds, **8 GB of RAM will swap no matter what**. Close what you don't use; that beats any tweak. On OCLP-patched old GPUs, high `WindowServer` CPU is inherent — fewer windows, lower remote-desktop resolution/framerate helps.
+
+More low-effort wins (from community guides, no scripts needed):
+- **Desktop clutter**: every desktop icon is redrawn constantly; move files into one folder or enable Stacks (right-click desktop → Use Stacks). 30+ icons is a real WindowServer tax.
+- **Static wallpaper**, no dynamic/video wallpapers or widget-heavy Notification Center.
+- **Reboot weekly**: WindowServer has a known memory-accumulation issue on Sequoia; uptime of weeks makes it worse.
+- Fewer Mission Control Spaces; if using external displays, disable "Displays have separate Spaces".
+- Browser: enable memory saver / suspend unused tabs; each Chrome helper is 100–300 MB.
 
 ## Compatibility
 

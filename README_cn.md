@@ -46,9 +46,10 @@ bash /tmp/bettermac.sh optimize --yes --extra com.example.someagent
 
 | 命令 | 作用 |
 |---|---|
-| `diagnose` | 只读体检：负载、swap、内存压力、CPU/内存大户、已知泄漏嫌疑进程 |
-| `optimize` | 禁用无用的**当前用户级**后台服务（见下表）+ 可选界面减负，逐项记录 |
-| `restore` | 只恢复 bettermac 禁过的项目（按状态文件），并撤销界面改动 |
+| `diagnose` | 只读体检：负载、swap、内存压力、CPU/内存大户、第三方服务候选清单 |
+| `optimize` | 禁用无用的**当前用户级**后台服务（见下表）+ 可选界面减负，逐项记录，无需 sudo |
+| `deep` | 可选激进档：更多服务（财经/新闻/游戏手柄/更新提醒等）、更深的界面减负、**关闭 Spotlight 文件索引**、关闭系统自动更新预下载（安全数据更新保留）、关闭 Power Nap。系统级部分只弹一次管理员授权 |
+| `restore` | 只恢复 bettermac 禁过的项目（按状态文件），并撤销界面/深度改动 |
 | `status` | 查看当前被 bettermac 禁用的服务及其是否真的停着 |
 
 ### 参数
@@ -89,6 +90,22 @@ bash /tmp/bettermac.sh optimize --yes --extra com.example.someagent
 - 关闭"点按墙纸显示桌面"（它会让捕捉管线常驻）
 - Dock 自动隐藏延迟归零
 
+## 深度档（可选，`deep` 命令）
+
+给"每一点后台磁盘 I/O 都要省"的机器。包含上面全部，另加：
+
+| 改动 | 你会失去什么 |
+|---|---|
+| 额外服务：`financed`、`newsd`、游戏手柄相关、配件固件更新（fudHelperAgent）、更新通知、beta 注册、`peopled`、媒体共享 | 股市/新闻小组件、手柄配置界面、配件固件自动更新、更新提醒弹窗 |
+| 更深界面减负：Finder 动画/图标预览关、窗口缩放即时完成、最小化用"缩放"替代神奇效果、Dock 不显示最近使用、登录不自动重开应用 | 花哨动画、图标缩略图、"登录时恢复窗口"便利 |
+| **关闭 Spotlight 文件索引**（`mdutil -i off` + `.metadata_never_index`） | **Spotlight 搜不到文件了**（启动 App 仍可用）。老机器上最大的磁盘 I/O 收益。恢复：`sudo mdutil -i on /` |
+| 关闭系统自动检查/下载/预装更新；**XProtect 安全数据更新保持开启** | 需要手动检查 macOS 更新 |
+| 关闭 Power Nap | 睡眠时不再后台收邮件/同步 iCloud |
+
+系统级部分只弹一次 macOS 管理员授权框。全部有记录，`restore` 一键撤销（包括重新打开索引）。
+
+参考的社区项目：[SequoiaCleanTool](https://github.com/ad1107/SequoiaCleanTool)（面向 Intel/OCLP 的分档减负工具）、MacPaw/Cindori 的 WindowServer 优化指南。
+
 ## 如何恢复
 
 ```bash
@@ -114,6 +131,13 @@ bash bettermac.sh optimize --yes       # 执行（第三方服务用 --extra <la
 ## 服务之外的硬道理：8GB 就是 8GB
 
 禁服务消除的是常驻后台压力。但如果你同时开 Chrome + 远程桌面 + Gradle/Kotlin 编译守护进程（各 2GB 堆）+ PyInstaller 打包，**8GB 内存神仙也得 swap**。不用的应用退掉，比任何优化都管用。OCLP 补丁驱动的老核显上 `WindowServer` 高 CPU 是固有开销——少开窗口、降低远程桌面分辨率/帧率能缓解。
+
+社区指南里还有几个零成本的加分项（不用脚本）：
+- **桌面图标别堆太多**：每个图标都要持续重绘，30+ 个图标是实打实的 WindowServer 税。收进一个文件夹或右键桌面→"使用叠放"
+- **静态墙纸**，别用动态/视频墙纸，通知中心少放小组件
+- **每周重启一次**：Sequoia 的 WindowServer 有内存缓慢累积问题，连续开机几周会越来越卡
+- Mission Control 虚拟桌面少开；外接显示器时关掉"显示器各有单独空间"
+- 浏览器开省内存模式/挂起不用的标签页——每个 Chrome 子进程都是 100–300MB
 
 ## 兼容性
 
