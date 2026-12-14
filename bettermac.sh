@@ -11,8 +11,9 @@
 # Flags:
 #   --dry-run        print what would be done, change nothing
 #   --yes / -y       skip confirmation prompt (for agents / automation)
-#   --include-vcam   also stop+disable the VCam virtual-camera daemon (com.zai.vcamd),
-#                    a known multi-GB memory leaker on some setups
+#   --extra <label>  also disable an extra per-user LaunchAgent label
+#                    (repeatable; e.g. a third-party daemon you don't need).
+#                    Only labels present on THIS machine are touched.
 #   --no-ui          skip UI tweaks (transparency / animations / click-to-show-desktop)
 #
 # Safety model:
@@ -23,30 +24,36 @@
 #   * Skips anything not present on this macOS version.
 set -u
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 STATE_DIR="$HOME/.bettermac"
 STATE_FILE="$STATE_DIR/disabled-services.txt"
 UI_STATE_FILE="$STATE_DIR/ui-tweaks.txt"
 DOMAIN="gui/$(id -u)"
 
-DRY_RUN=0; ASSUME_YES=0; INCLUDE_VCAM=0; NO_UI=0
+DRY_RUN=0; ASSUME_YES=0; NO_UI=0
+EXTRA_SERVICES=""
 CMD=""
 
-for arg in "$@"; do
-  case "$arg" in
-    diagnose|optimize|restore|status) CMD="$arg" ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    diagnose|optimize|restore|status) CMD="$1" ;;
     --dry-run) DRY_RUN=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
-    --include-vcam) INCLUDE_VCAM=1 ;;
+    --extra)
+      shift
+      [ $# -gt 0 ] || { echo "--extra requires a launchd label argument" >&2; exit 2; }
+      EXTRA_SERVICES="$EXTRA_SERVICES $1" ;;
+    --include-vcam) echo "Note: --include-vcam is deprecated; use --extra <label>. Ignored." >&2 ;;
     --no-ui) NO_UI=1 ;;
     --version) echo "bettermac $VERSION"; exit 0 ;;
-    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "Unknown argument: $arg (see --help)" >&2; exit 2 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
+  shift
 done
 
 [ "$(uname -s)" = "Darwin" ] || { echo "bettermac only runs on macOS."; exit 1; }
-[ -n "$CMD" ] || { echo "Usage: bettermac.sh {diagnose|optimize|restore|status} [--dry-run] [--yes] [--include-vcam] [--no-ui]"; exit 2; }
+[ -n "$CMD" ] || { echo "Usage: bettermac.sh {diagnose|optimize|restore|status} [--dry-run] [--yes] [--extra <label>]... [--no-ui]"; exit 2; }
 
 log()  { printf '%s\n' "$*"; }
 run()  { if [ "$DRY_RUN" = 1 ]; then log "[dry-run] $*"; else "$@"; fi; }
@@ -114,11 +121,24 @@ com.apple.replayd
 
 ALL_SERVICES="$SIRI_SPEECH $APPLE_INTELLIGENCE $PROACTIVE_SUGGESTIONS $ANALYTICS_TELEMETRY $MEDIA_ANALYSIS $MISC_UNUSED"
 
+# Refuse to disable core per-user services even if passed via --extra.
+PROTECTED="com.apple.Finder com.apple.Dock com.apple.SystemUIServer com.apple.controlcenter com.apple.notificationcenterui com.apple.WindowManager com.apple.Spotlight com.apple.TextInputMenuAgent com.apple.TextInputSwitcher com.apple.security.keychain-circle-notification com.apple.trustd.agent com.apple.cloudd com.apple.nsurlsessiond"
+
+is_protected() {
+  local p
+  for p in $PROTECTED; do [ "$p" = "$1" ] && return 0; done
+  return 1
+}
+
 service_exists() { [ -f "/System/Library/LaunchAgents/$1.plist" ] || [ -f "$HOME/Library/LaunchAgents/$1.plist" ]; }
 service_loaded() { launchctl print "$DOMAIN/$1" >/dev/null 2>&1; }
 
 disable_one() {
   local s="$1"
+  if is_protected "$s"; then
+    log "  REFUSED (core UI/security service): $s"
+    return 0
+  fi
   if ! service_exists "$s" && ! service_loaded "$s"; then
     log "  skip (not on this system): $s"
     return 0
@@ -164,8 +184,11 @@ diagnose() {
   log "-- Top 12 by RAM --"
   ps aux -m | head -13 | awk '{printf "%-8s %5s%% %7.0fMB  %s\n", $2, $3, $6/1024, $11}'
   log ""
-  log "-- Known memory-leak suspects --"
-  ps aux | grep -iE '[v]camd' | awk '{printf "VCam daemon: pid=%s rss=%.0fMB (known leaker; use --include-vcam)\n", $2, $6/1024}'
+  log "-- Third-party per-user LaunchAgents (candidates for --extra <label>) --"
+  launchctl list 2>/dev/null | awk 'NR>1 && $3 !~ /^com\.apple\./ {printf "  %s\n", $3}' | head -20
+  log ""
+  log "-- Big memory consumers (>500MB RSS, non-Apple) --"
+  ps aux -m | awk 'NR>1 && $6>512000 && $11 !~ /^\/System/ {printf "  pid=%s rss=%.0fMB %s\n", $2, $6/1024, $11}' | head -8
   log ""
   log "Interpretation hints:"
   log "  * load >> core count with low CPU% => processes stuck on swap/disk I/O"
@@ -189,12 +212,10 @@ optimize() {
   for s in $PROACTIVE_SUGGESTIONS $ANALYTICS_TELEMETRY $MEDIA_ANALYSIS $MISC_UNUSED; do disable_one "$s"; done
 
   log "[4/4] Extras"
-  if [ "$INCLUDE_VCAM" = 1 ]; then
-    if service_exists com.zai.vcamd; then
-      disable_one com.zai.vcamd
-    else
-      log "  VCam agent not loaded; skipping."
-    fi
+  if [ -n "$EXTRA_SERVICES" ]; then
+    for s in $EXTRA_SERVICES; do disable_one "$s"; done
+  else
+    log "  none (add third-party agents with --extra <label>; see diagnose output)"
   fi
 
   if [ "$NO_UI" != 1 ]; then

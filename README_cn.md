@@ -18,9 +18,9 @@
 | `generativeexperiencesd`、`intelligenceplatformd` 等 | **Apple 智能**后台服务（老 Intel 根本不支持这些特性，白跑） |
 | `photoanalysisd`、`mediaanalysisd` | 照片人脸/场景分析，反复扫盘 |
 | `inputanalyticsd`、`geoanalyticsd`、`triald` 等 | 遥测/分析上报 |
-| 虚拟摄像头 `vcamd` 占 1.5GB 内存 | 第三方内存泄漏 |
+| 某个第三方后台进程占 1.5GB 内存 | 应用自身的内存泄漏——用 `diagnose` 找出你机器上的大户，再用 `--extra <label>` 禁用 |
 
-在那台机器上执行 `bettermac.sh optimize --include-vcam --yes` 后：**负载 62 → 9，空闲内存 41MB → 472MB，内存压缩 2GB → 456MB**，被禁服务重启后也不会复活（launchctl disable 持久生效）。
+在那台机器上执行 `bettermac.sh optimize --yes`（另用 `--extra` 禁了一个泄漏的第三方守护进程）后：**负载 62 → 9，空闲内存 41MB → 472MB，内存压缩 2GB → 456MB**，被禁服务重启后也不会复活（launchctl disable 持久生效）。
 
 ## 一键使用
 
@@ -37,7 +37,9 @@ bash /tmp/bettermac.sh optimize
 智能体 / 无人值守：
 
 ```bash
-bash /tmp/bettermac.sh optimize --yes --include-vcam
+bash /tmp/bettermac.sh optimize --yes
+# 如需连第三方后台服务一起禁（label 从 diagnose 输出里找）：
+bash /tmp/bettermac.sh optimize --yes --extra com.example.someagent
 ```
 
 ## 命令
@@ -53,7 +55,7 @@ bash /tmp/bettermac.sh optimize --yes --include-vcam
 
 - `--dry-run` —— 只打印将要做的操作，不改任何东西
 - `--yes` / `-y` —— 跳过确认（自动化用）
-- `--include-vcam` —— 同时停用 VCam 虚拟摄像头 `com.zai.vcamd`（已知能泄漏到几个 GB）。默认不动它，因为有人要用虚拟摄像头
+- `--extra <label>` —— 额外禁用某个第三方用户级 LaunchAgent（可重复传多个）。`diagnose` 会列出你机器上所有非 Apple 的后台服务供挑选；机器上不存在的 label 自动跳过；Finder、Dock、控制中心等核心 UI/安全服务即使传了也会被拒绝
 - `--no-ui` —— 跳过界面减负
 
 ## 禁用了哪些东西
@@ -102,8 +104,8 @@ launchctl bootstrap gui/$(id -u) /System/Library/LaunchAgents/com.apple.assistan
 
 ```bash
 bash bettermac.sh diagnose                        # 先安全体检
-bash bettermac.sh optimize --dry-run --include-vcam  # 预览
-bash bettermac.sh optimize --yes --include-vcam      # 执行
+bash bettermac.sh optimize --dry-run   # 预览
+bash bettermac.sh optimize --yes       # 执行（第三方服务用 --extra <label> 追加）
 # 约 10 分钟后回检：uptime、sysctl vm.swapusage、ps aux | grep assistantd
 ```
 

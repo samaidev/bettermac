@@ -18,9 +18,9 @@ On an 8 GB Intel Mac running macOS 15, we measured:
 | `generativeexperiencesd`, `intelligenceplatformd`, `knowledgeconstructiond`… | **Apple Intelligence** background daemons (useless on old Intel hardware) |
 | `photoanalysisd`, `mediaanalysisd` | Photos face/scene analysis churning CPU + disk |
 | `inputanalyticsd`, `geoanalyticsd`, `triald`, `feedbackd`… | Telemetry / analytics |
-| A virtual-camera daemon (`vcamd`) at 1.5 GB RSS | Third-party memory leak |
+| A third-party daemon at 1.5 GB RSS | App-specific memory leak — find yours with `diagnose`, disable with `--extra <label>` |
 
-After running `bettermac.sh optimize --include-vcam --yes` on that machine: **load 62 → 9, free RAM 41 MB → 472 MB, memory compressor 2 GB → 456 MB**, and none of the disabled services came back after reboot-level persistence (launchctl disable survives reboots).
+After running `bettermac.sh optimize --yes` on that machine (plus `--extra` for one leaking third-party daemon): **load 62 → 9, free RAM 41 MB → 472 MB, memory compressor 2 GB → 456 MB**, and none of the disabled services came back (launchctl disable survives reboots).
 
 ## Quick start (one-liner)
 
@@ -37,7 +37,9 @@ bash /tmp/bettermac.sh optimize
 For agents / unattended use:
 
 ```bash
-bash /tmp/bettermac.sh optimize --yes --include-vcam
+bash /tmp/bettermac.sh optimize --yes
+# optionally add third-party agents you don't need (labels from `diagnose`):
+bash /tmp/bettermac.sh optimize --yes --extra com.example.someagent
 ```
 
 ## Commands
@@ -53,7 +55,7 @@ bash /tmp/bettermac.sh optimize --yes --include-vcam
 
 - `--dry-run` — print actions, change nothing
 - `--yes` / `-y` — no confirmation prompt (automation)
-- `--include-vcam` — also stop/disable `com.zai.vcamd` (VCam virtual camera, known multi-GB leaker). Off by default since some users need it.
+- `--extra <label>` — also disable a third-party per-user LaunchAgent (repeatable). `diagnose` lists the non-Apple agents on your machine so you can pick. Labels not present are skipped; core UI/security services (Finder, Dock, Control Center, …) are refused even if requested.
 - `--no-ui` — skip UI tweaks
 
 ## What gets disabled
@@ -104,9 +106,9 @@ State lives in `~/.bettermac/disabled-services.txt` (one label per line) — eas
 # safe probe first
 bash bettermac.sh diagnose
 # preview
-bash bettermac.sh optimize --dry-run --include-vcam
-# apply
-bash bettermac.sh optimize --yes --include-vcam
+bash bettermac.sh optimize --dry-run
+# apply (add --extra <label> for third-party agents found in diagnose)
+bash bettermac.sh optimize --yes
 # verify ~10 min later: uptime, sysctl vm.swapusage, ps aux | grep assistantd
 ```
 
