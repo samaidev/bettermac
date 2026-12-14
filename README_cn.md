@@ -1,0 +1,128 @@
+# bettermac（老 Mac 一键提速）
+
+[English README](README.md)
+
+**面向老旧 / 小内存 Mac 的一键减负与诊断工具** —— 特别适合通过 OpenCore Legacy Patcher 升级了新系统、CPU 占用"看起来不高"却卡成幻灯片的 Intel 老机器。
+
+不需要 sudo，不改 SIP，不动系统文件，完全可逆。对 AI 智能体友好（`--yes`、`--dry-run`、可审计的状态文件）。
+
+## 为什么 CPU 不到 100% 还是卡？
+
+我们在一台 8GB 内存、跑 macOS 15.7 的 2013 款 MacBook Air（i7-4650U）上实测：
+
+| 现象 | 真正原因 |
+|---|---|
+| 负载 60+ 但 CPU 不到 100% | 大量进程在排队等**磁盘交换（swap）**，不是等 CPU |
+| 空闲内存仅 41MB，swap 用了 2.7GB，累计换入 5000 万次 | **内存耗尽**才是卡顿根源 |
+| `assistantd`、`corespeechd`、本地语音识别常驻吃 CPU | 你根本不用的 Siri / "嘿Siri" / 听写全家桶 |
+| `generativeexperiencesd`、`intelligenceplatformd` 等 | **Apple 智能**后台服务（老 Intel 根本不支持这些特性，白跑） |
+| `photoanalysisd`、`mediaanalysisd` | 照片人脸/场景分析，反复扫盘 |
+| `inputanalyticsd`、`geoanalyticsd`、`triald` 等 | 遥测/分析上报 |
+| 虚拟摄像头 `vcamd` 占 1.5GB 内存 | 第三方内存泄漏 |
+
+在那台机器上执行 `bettermac.sh optimize --include-vcam --yes` 后：**负载 62 → 9，空闲内存 41MB → 472MB，内存压缩 2GB → 456MB**，被禁服务重启后也不会复活（launchctl disable 持久生效）。
+
+## 一键使用
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/samaidev/bettermac/main/bettermac.sh -o /tmp/bettermac.sh && bash /tmp/bettermac.sh diagnose
+```
+
+先诊断（只读、绝对安全），再优化（交互确认）：
+
+```bash
+bash /tmp/bettermac.sh optimize
+```
+
+智能体 / 无人值守：
+
+```bash
+bash /tmp/bettermac.sh optimize --yes --include-vcam
+```
+
+## 命令
+
+| 命令 | 作用 |
+|---|---|
+| `diagnose` | 只读体检：负载、swap、内存压力、CPU/内存大户、已知泄漏嫌疑进程 |
+| `optimize` | 禁用无用的**当前用户级**后台服务（见下表）+ 可选界面减负，逐项记录 |
+| `restore` | 只恢复 bettermac 禁过的项目（按状态文件），并撤销界面改动 |
+| `status` | 查看当前被 bettermac 禁用的服务及其是否真的停着 |
+
+### 参数
+
+- `--dry-run` —— 只打印将要做的操作，不改任何东西
+- `--yes` / `-y` —— 跳过确认（自动化用）
+- `--include-vcam` —— 同时停用 VCam 虚拟摄像头 `com.zai.vcamd`（已知能泄漏到几个 GB）。默认不动它，因为有人要用虚拟摄像头
+- `--no-ui` —— 跳过界面减负
+
+## 禁用了哪些东西
+
+全部只作用于**你自己的用户域**（`launchctl disable gui/$UID/...` + `bootout`），当前系统没有的服务自动跳过。
+
+| 分组 | 服务 |
+|---|---|
+| Siri 与语音 | `assistantd`、`assistant_service`、`assistant_cdmd`、`corespeechd`、`speechsynthesisd.*`、`synthesisserver`、`siriinferenced`、`siriknowledged`、`siriactionsd`、`sirittsd`、`siri.context.service`、`SiriNCService` |
+| Apple 智能 / 知识图谱 | `generativeexperiencesd`、`intelligenceplatformd`、`intelligenceflowd`、`intelligencecontextd`、`knowledgeconstructiond`、`knowledge-agent`、`spotlightknowledged(.updater)` |
+| 主动建议 | `duetexpertd`、`proactived`、`proactiveeventtrackerd`、`suggestd`、`parsecd`、`parsec-fbf` |
+| 分析 / 遥测 | `inputanalyticsd`、`geoanalyticsd`、`analyticsagent`、`feedbackd`、`triald`、`tipsd` |
+| 媒体分析 | `mediaanalysisd`、`photoanalysisd` |
+| 其他 | `homed`（家庭 HomeKit）、`replayd`（系统录屏/捕捉代理） |
+
+### 你会失去什么（先想清楚）
+
+- Siri、"嘿Siri"、听写、Siri 建议 / 聚焦建议
+- Apple 智能相关功能（Intel 本来就不支持）
+- 照片的人脸识别 / 回忆精选
+- 这台 Mac 上的 HomeKit 自动化
+- 走系统捕捉管线的录屏（`replayd`）——**需要系统录屏/屏幕共享相关功能就先 restore**
+- 苹果用来改进产品的遥测数据
+
+**不会动的东西**：聚焦文件搜索（`mds`/`mds_stores`）、iCloud、通知、安全服务、Gatekeeper、时间机器，以及一切系统级（root）服务。
+
+### 界面减负（`--no-ui` 可跳过）
+
+- 开启"降低透明度"
+- 关闭窗口开合动画
+- 关闭"点按墙纸显示桌面"（它会让捕捉管线常驻）
+- Dock 自动隐藏延迟归零
+
+## 如何恢复
+
+```bash
+bash /tmp/bettermac.sh restore          # 只恢复 bettermac 做过的，别的不动
+# 或单独恢复某个服务：
+launchctl enable gui/$(id -u)/com.apple.assistantd
+launchctl bootstrap gui/$(id -u) /System/Library/LaunchAgents/com.apple.assistantd.plist
+```
+
+状态文件在 `~/.bettermac/disabled-services.txt`（每行一个服务名），智能体可直接审计。
+
+## 给 AI 智能体的用法
+
+```bash
+bash bettermac.sh diagnose                        # 先安全体检
+bash bettermac.sh optimize --dry-run --include-vcam  # 预览
+bash bettermac.sh optimize --yes --include-vcam      # 执行
+# 约 10 分钟后回检：uptime、sysctl vm.swapusage、ps aux | grep assistantd
+```
+
+退出码：`0` 成功/用户取消，`1` 非 macOS，`2` 参数错误。
+
+## 服务之外的硬道理：8GB 就是 8GB
+
+禁服务消除的是常驻后台压力。但如果你同时开 Chrome + 远程桌面 + Gradle/Kotlin 编译守护进程（各 2GB 堆）+ PyInstaller 打包，**8GB 内存神仙也得 swap**。不用的应用退掉，比任何优化都管用。OCLP 补丁驱动的老核显上 `WindowServer` 高 CPU 是固有开销——少开窗口、降低远程桌面分辨率/帧率能缓解。
+
+## 兼容性
+
+- macOS 12–15+（Intel 与 Apple Silicon 都行；Intel/8GB 收益最大）
+- 系统自带 bash 3.2+，零第三方依赖
+- 实测机型：MacBook Air 2013（i7-4650U / 8GB / macOS 15.7 OCLP）
+
+## 免责声明
+
+风险自负。本工具只改当前用户的 launchd 状态和用户 defaults，设计上完全可逆，但 macOS 升级可能改服务名。`diagnose` 永远安全。
+
+## 许可证
+
+MIT

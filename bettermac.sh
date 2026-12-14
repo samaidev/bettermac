@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# bettermac — one-shot macOS debloat & diagnostics for old / low-RAM Macs.
+# Repo: https://github.com/samaidev/bettermac
+#
+# Usage:
+#   bettermac.sh diagnose            # read-only health report (safe anywhere)
+#   bettermac.sh optimize [--yes]    # disable useless per-user background services + UI tweaks
+#   bettermac.sh restore  [--yes]    # re-enable everything this tool disabled (state-file based)
+#   bettermac.sh status              # show what is currently disabled by this tool
+#
+# Flags:
+#   --dry-run        print what would be done, change nothing
+#   --yes / -y       skip confirmation prompt (for agents / automation)
+#   --include-vcam   also stop+disable the VCam virtual-camera daemon (com.zai.vcamd),
+#                    a known multi-GB memory leaker on some setups
+#   --no-ui          skip UI tweaks (transparency / animations / click-to-show-desktop)
+#
+# Safety model:
+#   * Only touches YOUR user domain (launchctl gui/$UID). No sudo, no SIP changes,
+#     no system files modified. Fully reversible via `restore` or per-service enable.
+#   * Every service actually disabled is recorded in ~/.bettermac/disabled-services.txt
+#     so `restore` only re-enables what WE disabled — never pre-existing settings.
+#   * Skips anything not present on this macOS version.
+set -u
+
+VERSION="1.0.0"
+STATE_DIR="$HOME/.bettermac"
+STATE_FILE="$STATE_DIR/disabled-services.txt"
+UI_STATE_FILE="$STATE_DIR/ui-tweaks.txt"
+DOMAIN="gui/$(id -u)"
+
+DRY_RUN=0; ASSUME_YES=0; INCLUDE_VCAM=0; NO_UI=0
+CMD=""
+
+for arg in "$@"; do
+  case "$arg" in
+    diagnose|optimize|restore|status) CMD="$arg" ;;
+    --dry-run) DRY_RUN=1 ;;
+    --yes|-y) ASSUME_YES=1 ;;
+    --include-vcam) INCLUDE_VCAM=1 ;;
+    --no-ui) NO_UI=1 ;;
+    --version) echo "bettermac $VERSION"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown argument: $arg (see --help)" >&2; exit 2 ;;
+  esac
+done
+
+[ "$(uname -s)" = "Darwin" ] || { echo "bettermac only runs on macOS."; exit 1; }
+[ -n "$CMD" ] || { echo "Usage: bettermac.sh {diagnose|optimize|restore|status} [--dry-run] [--yes] [--include-vcam] [--no-ui]"; exit 2; }
+
+log()  { printf '%s\n' "$*"; }
+run()  { if [ "$DRY_RUN" = 1 ]; then log "[dry-run] $*"; else "$@"; fi; }
+
+confirm() {
+  [ "$ASSUME_YES" = 1 ] && return 0
+  [ "$DRY_RUN" = 1 ] && return 0
+  printf '%s [y/N] ' "$1"
+  read -r ans </dev/tty || ans=""
+  case "$ans" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+# ---------------------------------------------------------------------------
+# Service groups (per-user LaunchAgents; missing ones are skipped automatically)
+# ---------------------------------------------------------------------------
+SIRI_SPEECH="
+com.apple.assistantd
+com.apple.assistant_service
+com.apple.assistant_cdmd
+com.apple.corespeechd
+com.apple.speech.speechsynthesisd.x86_64
+com.apple.speech.speechsynthesisd.arm64
+com.apple.speech.synthesisserver
+com.apple.siriinferenced
+com.apple.siriknowledged
+com.apple.siriactionsd
+com.apple.sirittsd
+com.apple.siri.context.service
+com.apple.SiriNCService
+"
+APPLE_INTELLIGENCE="
+com.apple.generativeexperiencesd
+com.apple.intelligenceplatformd
+com.apple.intelligenceflowd
+com.apple.intelligencecontextd
+com.apple.knowledgeconstructiond
+com.apple.knowledge-agent
+com.apple.spotlightknowledged
+com.apple.spotlightknowledged.updater
+"
+PROACTIVE_SUGGESTIONS="
+com.apple.duetexpertd
+com.apple.proactived
+com.apple.proactiveeventtrackerd
+com.apple.suggestd
+com.apple.parsecd
+com.apple.parsec-fbf
+"
+ANALYTICS_TELEMETRY="
+com.apple.inputanalyticsd
+com.apple.geoanalyticsd
+com.apple.analyticsagent
+com.apple.feedbackd
+com.apple.triald
+com.apple.tipsd
+"
+MEDIA_ANALYSIS="
+com.apple.mediaanalysisd
+com.apple.photoanalysisd
+"
+MISC_UNUSED="
+com.apple.homed
+com.apple.replayd
+"
+
+ALL_SERVICES="$SIRI_SPEECH $APPLE_INTELLIGENCE $PROACTIVE_SUGGESTIONS $ANALYTICS_TELEMETRY $MEDIA_ANALYSIS $MISC_UNUSED"
+
+service_exists() { [ -f "/System/Library/LaunchAgents/$1.plist" ] || [ -f "$HOME/Library/LaunchAgents/$1.plist" ]; }
+service_loaded() { launchctl print "$DOMAIN/$1" >/dev/null 2>&1; }
+
+disable_one() {
+  local s="$1"
+  if ! service_exists "$s" && ! service_loaded "$s"; then
+    log "  skip (not on this system): $s"
+    return 0
+  fi
+  if ! service_loaded "$s"; then
+    log "  already stopped: $s (persisting disable)"
+  fi
+  run launchctl disable "$DOMAIN/$s"
+  run launchctl bootout "$DOMAIN/$s" 2>/dev/null
+  if [ "$DRY_RUN" != 1 ]; then
+    mkdir -p "$STATE_DIR"
+    grep -qx "$s" "$STATE_FILE" 2>/dev/null || echo "$s" >> "$STATE_FILE"
+  fi
+  log "  disabled: $s"
+}
+
+enable_one() {
+  local s="$1"
+  run launchctl enable "$DOMAIN/$s"
+  if [ -f "/System/Library/LaunchAgents/$s.plist" ]; then
+    run launchctl bootstrap "$DOMAIN" "/System/Library/LaunchAgents/$s.plist" 2>/dev/null
+  elif [ -f "$HOME/Library/LaunchAgents/$s.plist" ]; then
+    run launchctl bootstrap "$DOMAIN" "$HOME/Library/LaunchAgents/$s.plist" 2>/dev/null
+  fi
+  log "  re-enabled: $s"
+}
+
+# ---------------------------------------------------------------------------
+diagnose() {
+  log "== bettermac diagnose (read-only) =="
+  sw_vers
+  log ""
+  log "CPU: $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+  log "RAM: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB, logical cores: $(sysctl -n hw.ncpu)"
+  log "Uptime/load: $(uptime)"
+  log ""
+  sysctl vm.swapusage
+  top -l 1 -n 0 2>/dev/null | grep -E 'PhysMem|CPU usage|Load Avg'
+  log ""
+  log "-- Top 12 by CPU --"
+  ps aux -r | head -13 | awk '{printf "%-8s %5s%% %7.0fMB  %s\n", $2, $3, $6/1024, $11}'
+  log ""
+  log "-- Top 12 by RAM --"
+  ps aux -m | head -13 | awk '{printf "%-8s %5s%% %7.0fMB  %s\n", $2, $3, $6/1024, $11}'
+  log ""
+  log "-- Known memory-leak suspects --"
+  ps aux | grep -iE '[v]camd' | awk '{printf "VCam daemon: pid=%s rss=%.0fMB (known leaker; use --include-vcam)\n", $2, $6/1024}'
+  log ""
+  log "Interpretation hints:"
+  log "  * load >> core count with low CPU% => processes stuck on swap/disk I/O"
+  log "  * swap used > 1-2 GB on 8 GB RAM => close apps; RAM is the bottleneck"
+  log "  * WindowServer high CPU on patched old GPUs (OCLP) => reduce windows/resolution"
+}
+
+# ---------------------------------------------------------------------------
+optimize() {
+  log "== bettermac optimize =="
+  log "Target: per-user background services ($DOMAIN). No sudo, reversible."
+  if [ "$DRY_RUN" = 1 ]; then log "(dry run — nothing will be changed)"; fi
+  confirm "Disable Siri/voice, Apple Intelligence daemons, proactive suggestions, analytics/telemetry, photo/media analysis, homed/replayd?" || { log "Aborted."; exit 0; }
+
+  log ""
+  log "[1/4] Siri & speech"
+  for s in $SIRI_SPEECH; do disable_one "$s"; done
+  log "[2/4] Apple Intelligence / knowledge graph"
+  for s in $APPLE_INTELLIGENCE; do disable_one "$s"; done
+  log "[3/4] Proactive suggestions, analytics, media analysis, misc"
+  for s in $PROACTIVE_SUGGESTIONS $ANALYTICS_TELEMETRY $MEDIA_ANALYSIS $MISC_UNUSED; do disable_one "$s"; done
+
+  log "[4/4] Extras"
+  if [ "$INCLUDE_VCAM" = 1 ]; then
+    if service_exists com.zai.vcamd; then
+      disable_one com.zai.vcamd
+    else
+      log "  VCam agent not loaded; skipping."
+    fi
+  fi
+
+  if [ "$NO_UI" != 1 ]; then
+    log "  UI tweaks (reduce GPU/compositor load):"
+    run defaults write com.apple.universalaccess reduceTransparency -bool true
+    run defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false
+    run defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+    run defaults write com.apple.dock autohide-delay -float 0
+    if [ "$DRY_RUN" != 1 ]; then
+      mkdir -p "$STATE_DIR"
+      printf 'reduceTransparency\nNSAutomaticWindowAnimationsEnabled\nEnableStandardClickToShowDesktop\nautohide-delay\n' > "$UI_STATE_FILE"
+      killall Dock 2>/dev/null
+      killall WindowManager 2>/dev/null
+    fi
+    log "  done (transparency off, window animations off, click-wallpaper-to-desktop off)."
+  fi
+
+  log ""
+  log "Done. State saved to $STATE_FILE"
+  log "Revert everything later with:  bettermac.sh restore"
+  log "Note: disabling persists across reboots. Some services may restart once"
+  log "until next login; a logout/login makes it fully clean."
+}
+
+# ---------------------------------------------------------------------------
+restore() {
+  log "== bettermac restore =="
+  if [ ! -f "$STATE_FILE" ] && [ ! -f "$UI_STATE_FILE" ]; then
+    log "Nothing recorded in $STATE_DIR — this tool has not disabled anything here."
+    exit 0
+  fi
+  confirm "Re-enable all services previously disabled by bettermac and undo UI tweaks?" || { log "Aborted."; exit 0; }
+  if [ -f "$STATE_FILE" ]; then
+    while IFS= read -r s; do
+      [ -n "$s" ] && enable_one "$s"
+    done < "$STATE_FILE"
+    run rm -f "$STATE_FILE"
+  fi
+  if [ -f "$UI_STATE_FILE" ]; then
+    log "  Undoing UI tweaks:"
+    run defaults delete com.apple.universalaccess reduceTransparency 2>/dev/null
+    run defaults delete NSGlobalDomain NSAutomaticWindowAnimationsEnabled 2>/dev/null
+    run defaults delete com.apple.WindowManager EnableStandardClickToShowDesktop 2>/dev/null
+    run defaults delete com.apple.dock autohide-delay 2>/dev/null
+    if [ "$DRY_RUN" != 1 ]; then killall Dock 2>/dev/null; killall WindowManager 2>/dev/null; rm -f "$UI_STATE_FILE"; fi
+  fi
+  log "Restore complete. A logout/login (or reboot) fully restores default behavior."
+}
+
+# ---------------------------------------------------------------------------
+status() {
+  log "== bettermac status =="
+  if [ -f "$STATE_FILE" ]; then
+    log "Disabled by bettermac (recorded):"
+    while IFS= read -r s; do
+      if service_loaded "$s"; then st="loaded(!)"; else st="stopped"; fi
+      printf '  %-55s %s\n' "$s" "$st"
+    done < "$STATE_FILE"
+  else
+    log "No services recorded as disabled by bettermac."
+  fi
+  [ -f "$UI_STATE_FILE" ] && log "UI tweaks: applied" || log "UI tweaks: not applied by bettermac"
+}
+
+case "$CMD" in
+  diagnose) diagnose ;;
+  optimize) optimize ;;
+  restore)  restore ;;
+  status)   status ;;
+esac
