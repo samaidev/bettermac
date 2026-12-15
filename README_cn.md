@@ -139,6 +139,31 @@ bash bettermac.sh optimize --yes       # 执行（第三方服务用 --extra <la
 - Mission Control 虚拟桌面少开；外接显示器时关掉"显示器各有单独空间"
 - 浏览器开省内存模式/挂起不用的标签页——每个 Chrome 子进程都是 100–300MB
 
+## 故障排查：OCLP 机器 GPU 加速全丢
+
+实测机（MacBook Air 2013，HD 5000，OCLP 上 macOS 15.7）的真实案例：
+`WindowServer` 常年 90–100% CPU、Chrome 被迫软件渲染（`--disable-gpu-compositing`）、截图输出纯绿色。
+
+根因：**Metal 彻底失效**。macOS/OCLP 升级后，已安装的 root patch 与补丁器 commit 不匹配
+（"Installed patches are from different commit, unpatching is required"），老显卡 kext
+（`AppleIntelHD5000Graphics.kext`）缺失，`MTLCreateSystemDefaultDevice()` 返回 `nil`。
+没有 GPU 驱动时**所有画面合成都压在 CPU 上**——禁再多服务也救不了。
+
+30 秒自查：
+
+```bash
+# 1. 老显卡 kext 还在吗？（名字随显卡代际不同）
+ls /System/Library/Extensions/ | grep -i graphics
+# 2. 让 OCLP 校验补丁状态
+sudo "/Applications/OpenCore-Patcher.app/Contents/MacOS/OpenCore-Patcher" --validate
+# （路径也可能是 /Library/Application Support/Dortania/OpenCore-Patcher.app）
+```
+
+修复：在 OpenCore-Patcher 里重跑 **Post-Install Root Patch**（GUI：*Post-Install Root
+Patch → Start Root Patching*；命令行：`sudo OpenCore-Patcher --auto_patch`），然后**重启**。
+之后 GPU 合成、Metal、视频硬解全部回来，WindowServer CPU 大幅下降。
+OCLP 机器每次 macOS 升级后都要重打一次 root patch。
+
 ## 兼容性
 
 - macOS 12–15+（Intel 与 Apple Silicon 都行；Intel/8GB 收益最大）

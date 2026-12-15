@@ -142,6 +142,35 @@ More low-effort wins (from community guides, no scripts needed):
 - Fewer Mission Control Spaces; if using external displays, disable "Displays have separate Spaces".
 - Browser: enable memory saver / suspend unused tabs; each Chrome helper is 100–300 MB.
 
+## Troubleshooting: OCLP machines with dead GPU acceleration
+
+Real-world case from our test machine (MacBook Air 2013, HD 5000, macOS 15.7 via OCLP):
+`WindowServer` pinned at 90–100% CPU, Chrome forced into software rendering
+(`--disable-gpu-compositing`), screenshots coming out solid green.
+
+Root cause: **Metal was completely gone.** After a macOS/OCLP update the installed
+root patches no longer matched the patcher commit ("Installed patches are from
+different commit, unpatching is required"), the legacy GPU kext
+(`AppleIntelHD5000Graphics.kext`) was missing, and `MTLCreateSystemDefaultDevice()`
+returned `nil`. With no GPU driver, *everything* composits on the CPU — no amount of
+service-disabling fixes that.
+
+How to check (30 seconds):
+
+```bash
+# 1. Does the legacy GPU kext exist? (name varies by GPU generation)
+ls /System/Library/Extensions/ | grep -i graphics
+# 2. Ask OCLP to validate its patches
+sudo "/Applications/OpenCore-Patcher.app/Contents/MacOS/OpenCore-Patcher" --validate
+# (path may be /Library/Application Support/Dortania/OpenCore-Patcher.app)
+```
+
+Fix: re-run **Post-Install Root Patch** in OpenCore-Patcher (GUI: *Post-Install Root
+Patch → Start Root Patching*; CLI: `sudo OpenCore-Patcher --auto_patch`), then
+**reboot**. After that, GPU compositing, Metal and hardware video decode come back,
+and WindowServer CPU drops dramatically. Re-apply root patches after every macOS
+update on OCLP machines.
+
 ## Compatibility
 
 - macOS 12–15+ (Intel & Apple Silicon; biggest wins on Intel/8 GB)
