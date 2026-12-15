@@ -159,10 +159,23 @@ sudo "/Applications/OpenCore-Patcher.app/Contents/MacOS/OpenCore-Patcher" --vali
 # （路径也可能是 /Library/Application Support/Dortania/OpenCore-Patcher.app）
 ```
 
-修复：在 OpenCore-Patcher 里重跑 **Post-Install Root Patch**（GUI：*Post-Install Root
-Patch → Start Root Patching*；命令行：`sudo OpenCore-Patcher --auto_patch`），然后**重启**。
-之后 GPU 合成、Metal、视频硬解全部回来，WindowServer CPU 大幅下降。
-OCLP 机器每次 macOS 升级后都要重打一次 root patch。
+修复：在 OpenCore-Patcher 里重跑 **Post-Install Root Patch**，然后**重启**。
+之后 GPU 合成、Metal、视频硬解全部回来，WindowServer CPU 大幅下降
+（实测机：90–100% → 3.9%）。OCLP 机器每次 macOS 升级后都要重打一次 root patch。
+
+**强烈建议手动在 OCLP 图形界面里操作**：打开 OpenCore-Patcher →
+*Post-Install Root Patch* → *Start Root Patching*（若提示旧补丁不匹配需先回滚，
+让它回滚），等它跑完再重启。GUI 会把下载、卸载/重打顺序、内核集重建、快照创建
+作为一个完整流程处理。命令行/无人值守方式（`--auto_patch`、`--patch_sys_vol`）
+可能卡在交互提示上，而且你很难判断进行到哪一步。
+
+⚠️ **千万别手动做快照手术。** 实测机卷封印已破损（自定义 SIP），
+`--unpatch_sys_vol` 洗掉了实时卷但 `/` 仍从旧快照启动，重打补丁一直被
+"different commit" 拒绝。为了绕过它手动对**未打补丁**的卷执行
+`bless --create-snapshot`，结果**白苹果无法开机**——老核显（如 Haswell）
+在 Sequoia 上不打 root patch 根本进不了系统。最后是用户让 OCLP GUI
+完整手动跑了一遍补丁才救回来。教训：OCLP 说 "revert first" 就走 OCLP
+自己的回滚/重打流程，永远不要自己 `bless` 快照。
 
 ## 兼容性
 

@@ -165,11 +165,27 @@ sudo "/Applications/OpenCore-Patcher.app/Contents/MacOS/OpenCore-Patcher" --vali
 # (path may be /Library/Application Support/Dortania/OpenCore-Patcher.app)
 ```
 
-Fix: re-run **Post-Install Root Patch** in OpenCore-Patcher (GUI: *Post-Install Root
-Patch → Start Root Patching*; CLI: `sudo OpenCore-Patcher --auto_patch`), then
-**reboot**. After that, GPU compositing, Metal and hardware video decode come back,
-and WindowServer CPU drops dramatically. Re-apply root patches after every macOS
-update on OCLP machines.
+Fix: re-run **Post-Install Root Patch** in OpenCore-Patcher, then **reboot**.
+After that, GPU compositing, Metal and hardware video decode come back, and
+WindowServer CPU drops dramatically (measured on our test machine: 90–100% → 3.9%).
+Re-apply root patches after every macOS update on OCLP machines.
+
+**Do it manually in the OCLP GUI — we strongly recommend it:**
+open OpenCore-Patcher → *Post-Install Root Patch* → *Start Root Patching* (it will
+ask to revert mismatched old patches first — let it), watch it finish, then reboot.
+The GUI handles download, unpatch/repatch ordering, kernel collection rebuild and
+snapshot creation as one atomic flow. Headless/CLI automation (`--auto_patch`,
+`--patch_sys_vol`) can stall on interactive prompts and leaves you guessing which
+stage you're in.
+
+⚠️ **Never hand-roll snapshot surgery.** On our test machine the volume seal was
+broken (custom SIP), so `--unpatch_sys_vol` cleaned the live volume but `/` still
+booted the old snapshot, and repatching kept refusing with "different commit".
+Manually running `bless --create-snapshot` on the *unpatched* volume to "fix" that
+produced an **unbootable white-screen Apple logo** — legacy GPUs (e.g. Haswell)
+cannot boot Sequoia without their root patches. The user recovered by letting the
+OCLP GUI do a full manual patch run, which fixed everything. Lesson: if OCLP says
+"revert first", use OCLP's own revert/repatch flow — never `bless` snapshots yourself.
 
 ## Compatibility
 
